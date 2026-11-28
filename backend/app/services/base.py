@@ -93,6 +93,19 @@ class BaseModuleService:
 
         return entry, f"{self.ENTITY}已{action}"
 
+    def run_action_payload(
+        self,
+        entry_id: int,
+        action: str,
+        remark: str | None = None,
+        values: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any] | None, str]:
+        """带载荷（退回原因/复测凭据等）的动作入口。
+
+        默认忽略载荷，保持各模块既有行为；需要载荷的模块覆盖此方法。
+        """
+        return self.run_action(entry_id, action)
+
     @property
     def NEGATIVE_FOR_STATUS(self) -> list[str]:
         """被标记为负向状态的状态列表，这些状态的pending应为False。"""

@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from app.schemas import ActionPayload, ActionResult, EntryPayload, PageResult
-from app.services import service_for
+from app.services import recheck, service_for
 from app.store import store
 
 router = APIRouter(prefix="/api", tags=["业务资源"])
@@ -140,6 +140,40 @@ def cross_links() -> dict[str, Any]:
     return {"links": links}
 
 
+@router.get("/data_qc/{entry_id}/recheck")
+def data_qc_recheck_status(entry_id: int) -> dict[str, Any]:
+    """质控侧查询复测进展：本次复测消解了哪些检查项，哪项仍待补测。"""
+    entry = store.find("data_qc", entry_id)
+    if entry is None:
+        raise HTTPException(status_code=404, detail=f"质控记录 {entry_id} 不存在或已归档")
+    voucher = recheck.voucher_for_qc(entry_id)
+    if voucher is None:
+        raise HTTPException(status_code=404, detail=f"质控记录 {entry_id} 没有关联的复测受理凭据")
+    return {
+        "ok": True,
+        "module": "data_qc",
+        "entry_id": entry_id,
+        "voucher": recheck.voucher_view(voucher),
+    }
+
+
+@router.get("/hydro_measure/{entry_id}/recheck")
+def hydro_measure_recheck_status(entry_id: int) -> dict[str, Any]:
+    """测量侧查询复测进展：与质控侧看到同一份消解/待补测结论。"""
+    entry = store.find("hydro_measure", entry_id)
+    if entry is None:
+        raise HTTPException(status_code=404, detail=f"水文剖面 {entry_id} 不存在或已归档")
+    voucher = recheck.voucher_for_hydro(entry_id)
+    if voucher is None:
+        raise HTTPException(status_code=404, detail=f"水文剖面 {entry_id} 没有关联的复测受理凭据")
+    return {
+        "ok": True,
+        "module": "hydro_measure",
+        "entry_id": entry_id,
+        "voucher": recheck.voucher_view(voucher),
+    }
+
+
 @router.get("/{module}", response_model=PageResult[dict])
 def list_entries(
     module: str,
@@ -213,5 +247,6 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
+    entry, message = service.run_action_payload(
+        entry_id, payload.action.strip(), remark=payload.remark, values=payload.values)
     return ActionResult(ok=entry is not None, message=message, entry=entry)

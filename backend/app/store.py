@@ -20,6 +20,8 @@ class Store:
         self._global_lock = threading.Lock()
         # 回滚日志：{transaction_id: {module, entry_id, before_snapshot}}
         self._rollback_log: dict[str, dict] = {}
+        # 复测受理凭据：内部状态表，不作为业务模块出现在概览里
+        self._vouchers: list[dict[str, Any]] = []
         # 重试配置
         self._retry_max: int = 3
         self._retry_delay: float = 0.01
@@ -31,6 +33,7 @@ class Store:
         }
         self._idempotent_keys.clear()
         self._rollback_log.clear()
+        self._vouchers = []
 
     def reset(self) -> None:
         """重置所有数据回到初始种子状态。"""
@@ -42,6 +45,10 @@ class Store:
             if key not in self._locks:
                 self._locks[key] = threading.Lock()
             return self._locks[key]
+
+    def lock_for(self, key: str) -> threading.Lock:
+        """按业务键取锁，供领域服务串行化同一凭据/同一单据的并发操作。"""
+        return self._get_lock(key)
 
     def module_names(self) -> list[str]:
         return sorted(self._tables)
@@ -73,6 +80,38 @@ class Store:
             entry_copy = dict(entry)
             rows.append(entry_copy)
             return entry_copy
+
+    def append_with_id(self, module: str, entry: dict[str, Any]) -> dict[str, Any]:
+        """在追加锁内分配自增 id 并写入，避免并发追加时 id 冲突。"""
+        lock = self._get_lock(f"{module}:append")
+        with lock:
+            rows = self.rows(module)
+            row = dict(entry)
+            row["id"] = max((int(r.get("id", 0)) for r in rows), default=0) + 1
+            rows.append(row)
+            return row
+
+    def vouchers(self) -> list[dict[str, Any]]:
+        """复测受理凭据表（内部状态，非业务模块）。"""
+        return self._vouchers
+
+    def find_voucher(self, voucher_id: str | None) -> dict[str, Any] | None:
+        """按凭据号查找复测受理凭据。"""
+        if not voucher_id:
+            return None
+        for voucher in self._vouchers:
+            if voucher.get("凭据号") == voucher_id:
+                return voucher
+        return None
+
+    def append_voucher(self, voucher: dict[str, Any]) -> dict[str, Any]:
+        """在凭据锁内分配凭据号并登记。"""
+        lock = self._get_lock("qc_recheck:append")
+        with lock:
+            row = dict(voucher)
+            row["凭据号"] = f"RC-{len(self._vouchers) + 1:04d}"
+            self._vouchers.append(row)
+            return row
 
     def is_idempotent(self, key: str) -> bool:
         """检查幂等键是否已存在（不写入）。"""

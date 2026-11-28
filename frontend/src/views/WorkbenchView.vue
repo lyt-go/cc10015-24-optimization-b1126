@@ -99,6 +99,16 @@ const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
 
+// 需要随动作携带载荷的动作：逐个弹出输入，空值不下发
+const ACTION_VALUE_PROMPTS: Record<string, { key: string; label: string }[]> = {
+  '复测上传': [{ key: '凭据号', label: '复测受理凭据号（如 RC-0001）' }],
+  '退回重测': [{ key: '退回原因', label: '退回原因（将据此解析检查项，可留空）' }],
+  '更正退回原因': [
+    { key: '退回原因', label: '更正后的退回原因（可留空）' },
+    { key: '追加检查项', label: '追加检查项（逗号分隔，可留空）' },
+  ],
+}
+
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((r) => r.status === meta.statuses[1]).length },
@@ -134,8 +144,14 @@ async function submitCreate() {
 
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
+  const values: Record<string, string> = {}
+  for (const prompt of ACTION_VALUE_PROMPTS[action] ?? []) {
+    const input = window.prompt(prompt.label)
+    if (input === null) return
+    if (input.trim()) values[prompt.key] = input.trim()
+  }
   try {
-    const r = await applyAction(meta.key, Number(row.id), action)
+    const r = await applyAction(meta.key, Number(row.id), action, values)
     if (!r.ok) throw new Error(r.message)
     await reload()
   } catch (e) { errorMessage.value = e instanceof Error ? e.message : '操作失败' }
